@@ -145,18 +145,87 @@ async function wapper() {
     }
   }
 
+  // 버전 선택 팝업. 선택한 값(문자열)을 돌려주고, 전체 곡이면 null
+  function askVersionChoice(options) {
+    return new Promise((resolve) => {
+      const overlay = document.createElement("div");
+      overlay.setAttribute("data-popn-version-dialog", "");
+      overlay.style.cssText =
+        "position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font-family:sans-serif;";
+
+      const box = document.createElement("div");
+      box.style.cssText =
+        "background:#fff;border-radius:12px;padding:22px 24px;width:340px;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.35);color:#333;box-sizing:border-box;text-align:left;";
+
+      const title = document.createElement("div");
+      title.textContent = "ポックラ 계산 범위";
+      title.style.cssText = "font-size:17px;font-weight:bold;color:#d82f66;margin-bottom:6px;";
+
+      const desc = document.createElement("div");
+      desc.textContent = options.length
+        ? "선택한 버전까지의 곡으로만 계산해요."
+        : "버전 목록을 읽지 못했어요. 버전 번호를 직접 입력하세요.";
+      desc.style.cssText = "font-size:12px;color:#777;margin-bottom:14px;line-height:1.5;";
+
+      let control;
+      if (options.length) {
+        control = document.createElement("select");
+        const all = document.createElement("option");
+        all.value = "";
+        all.textContent = "전체 곡 (제한 없음)";
+        control.appendChild(all);
+        // 최신 버전이 위로 오도록 번호 내림차순
+        [...options].sort((a, b) => b.value - a.value).forEach((o) => {
+          const opt = document.createElement("option");
+          opt.value = String(o.value);
+          opt.textContent = `${o.label} 까지`;
+          control.appendChild(opt);
+        });
+      } else {
+        control = document.createElement("input");
+        control.type = "number";
+        control.placeholder = "예: 25";
+      }
+      control.style.cssText =
+        "width:100%;box-sizing:border-box;padding:9px 10px;font-size:14px;border:2px solid #d82f66;border-radius:8px;background:#fff;color:#333;margin-bottom:16px;";
+
+      const btnRow = document.createElement("div");
+      btnRow.style.cssText = "display:flex;gap:8px;";
+      const makeBtn = (text, primary) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.style.cssText = primary
+          ? "flex:1;padding:10px;font-size:14px;font-weight:bold;border:none;border-radius:8px;background:#d82f66;color:#fff;cursor:pointer;"
+          : "flex:1;padding:10px;font-size:14px;border:1px solid #ccc;border-radius:8px;background:#f5f5f5;color:#555;cursor:pointer;";
+        return b;
+      };
+      const okBtn = makeBtn("계산 시작", true);
+      okBtn.setAttribute("data-role", "ok");
+      const allBtn = makeBtn("전체 곡으로 계산", false);
+      allBtn.setAttribute("data-role", "all");
+
+      const done = (value) => {
+        overlay.remove();
+        resolve(value);
+      };
+      okBtn.onclick = () => done(control.value === "" ? null : control.value);
+      allBtn.onclick = () => done(null);
+
+      btnRow.append(okBtn, allBtn);
+      box.append(title, desc, control, btnRow);
+      overlay.appendChild(box);
+      document.body.appendChild(overlay);
+      control.focus();
+    });
+  }
+
   // 어느 버전까지 계산할지 물어본다. null 이면 제한 없음(기존 동작)
   async function askVersionLimit() {
     if (GAME_VERSION !== "popn29") return null;
     const options = await fetchVersionOptions();
-    const list = options.length
-      ? options.map((o) => `${o.value}: ${o.label}`).join("\n")
-      : "(버전 목록을 자동으로 읽지 못했습니다. 번호를 직접 입력하세요)";
-    const input = window.prompt(
-      `몇 번 버전까지의 곡으로 계산할까요?\n(비워두면 전체 곡으로 계산)\n\n${list}`,
-      ""
-    );
-    if (input === null || input.trim() === "") return null;
+    const input = await askVersionChoice(options);
+    if (input === null || String(input).trim() === "") return null;
     const limit = parseInt(input, 10);
     if (Number.isNaN(limit)) return null;
 
