@@ -1,7 +1,7 @@
 async function wapper() {
   let domparser = new DOMParser();
 
-  const VERSION = "v1.3.2";
+  const VERSION = "v1.3.2+verfilter";
   console.log("Running popn class script", VERSION);
 
   const round = (number, p) => {
@@ -33,6 +33,12 @@ async function wapper() {
     : "jamfizz";
   const PLAY_DATA_URL = `https://p.eagate.573.jp/game/popn/${GAME_VERSION}/playdata`;
   const MEDAL_IMAGE_URL = `https://eacache.s.konaminet.jp/game/popn/${GAME_VERSION}/images/p/common/medal`;
+
+  // 곡 목록 페이지의 쿼리. version=-1 은 전체 버전, 숫자는 그 버전에 추가된 곡만 (popn29 사이트만 지원)
+  const buildQuery = (page, level, version = -1) =>
+    GAME_VERSION === "popn29"
+      ? `page=${page}&version=${version}&bemani=0&category=0&keyword=&lv=${level}&sort=none&sort_type=none`
+      : `page=${page}&lv=${level}`;
 
   function resToText(res) {
     return res.arrayBuffer().then((buffer) => {
@@ -70,6 +76,7 @@ async function wapper() {
                     .replace(".png", ""),
                   li.children[0].querySelector("p").textContent,
                   li.children[0].querySelector("a").textContent,
+                  li.children[0].querySelector("a").getAttribute("href"),
                 ]
               : [
                   li.children[3].textContent,
@@ -80,7 +87,9 @@ async function wapper() {
                   li.firstElementChild.firstElementChild.textContent,
                 ]
           )
-          .map(([score, medal, genre, song]) => {
+          .map(([score, medal, genre, song, href]) => {
+            // 곡 고유 번호 (버전 필터에서 곡을 구분하는 데 사용)
+            const no = href ? new URLSearchParams(href.split("?")[1]).get("no") : null;
             let point =
               score < 50000
                 ? 0
@@ -97,12 +106,118 @@ async function wapper() {
               medal,
               level,
               point,
+              no,
             };
           });
       });
   }
 
-  const promises = [
+  // 한 레벨의 곡 목록을 빈 페이지가 나올 때까지 전부 가져온다
+  async function fetchAllPages(version, level) {
+    const result = [];
+    for (let page = 0; page < 30; page++) {
+      const songs = await whatever(
+        `${PLAY_DATA_URL}/mu_lv.html?${buildQuery(page, level, version)}`,
+        level
+      );
+      if (songs.length === 0) break;
+      result.push(...songs);
+    }
+    return result;
+  }
+
+  // 사이트의 버전 선택 목록을 읽는다. 못 읽으면 빈 배열
+  async function fetchVersionOptions() {
+    try {
+      const doc = await fetch(
+        `${PLAY_DATA_URL}/mu_lv.html?${buildQuery(0, 50)}`
+      )
+        .then(resToText)
+        .then((text) => domparser.parseFromString(text, "text/html"));
+      const select = doc.querySelector('select[name="version"]');
+      if (!select) return [];
+      return Array.from(select.options)
+        .map((o) => ({ value: parseInt(o.value, 10), label: o.textContent.trim() }))
+        .filter((o) => !Number.isNaN(o.value) && o.value >= 0);
+    } catch (e) {
+      console.warn("version options fetch failed", e);
+      return [];
+    }
+  }
+
+  // 어느 버전까지 계산할지 물어본다. null 이면 제한 없음(기존 동작)
+  async function askVersionLimit() {
+    if (GAME_VERSION !== "popn29") return null;
+    const options = await fetchVersionOptions();
+    const list = options.length
+      ? options.map((o) => `${o.value}: ${o.label}`).join("\n")
+      : "(버전 목록을 자동으로 읽지 못했습니다. 번호를 직접 입력하세요)";
+    const input = window.prompt(
+      `몇 번 버전까지의 곡으로 계산할까요?\n(비워두면 전체 곡으로 계산)\n\n${list}`,
+      ""
+    );
+    if (input === null || input.trim() === "") return null;
+    const limit = parseInt(input, 10);
+    if (Number.isNaN(limit)) return null;
+
+    const latest = options.length
+      ? Math.max(...options.map((o) => o.value))
+      : parseInt(GAME_VERSION.replace("popn", ""), 10);
+    const excluded = [];
+    for (let v = limit + 1; v <= latest; v++) {
+      if (!options.length || options.some((o) => o.value === v)) excluded.push(v);
+    }
+    // 버전 목록을 읽었다면 "포함할 버전"도 알 수 있다
+    const included = options.map((o) => o.value).filter((v) => v <= limit);
+    const found = options.find((o) => o.value === limit);
+    return { limit, label: found ? found.label : `version ${limit}`, excluded, included };
+  }
+
+  // 진행 상황 표시 (결과를 그릴 때 body 가 통째로 교체되므로 따로 지울 필요 없음)
+  const statusEl = document.createElement("div");
+  statusEl.style.cssText =
+    "position:fixed;top:8px;right:8px;z-index:99999;padding:6px 10px;background:rgba(0,0,0,.75);color:#fff;font-size:12px;border-radius:4px;";
+  function setStatus(text) {
+    if (!statusEl.isConnected) document.body.appendChild(statusEl);
+    statusEl.textContent = text;
+  }
+
+  // 해당 레벨 곡이 어느 점수까지 나올 수 있는지의 상한 (PERFECT 만점 + 최대 메달 보너스)
+  const MAX_BONUS = Math.max(...Object.values(MEDAL_BONUS));
+  const maxPointAt = (level) =>
+    floor(round((10000 * level + 100000 - 50000 + MAX_BONUS) / 5440, 8), 2);
+
+  // 지정 버전까지의 곡만 모은다. Lv50부터 한 레벨씩 내려가며 가져오고,
+  // 모은 곡의 50번째 포인트가 "다음 레벨에서 나올 수 있는 최대 포인트" 이상이 되면 멈춘다.
+  // 버전별 요청 수가 적은 쪽(포함할 버전 / 제외할 버전)을 골라서 요청한다.
+  async function fetchSongsWithVersionLimit({ included, excluded }) {
+    const MIN_LEVEL = 30;
+    const useIncluded = included.length > 0 && included.length < excluded.length;
+    const songs = [];
+    for (let level = 50; level >= MIN_LEVEL; level--) {
+      setStatus(`Lv${level} 取得中...`);
+      if (useIncluded) {
+        const lists = await Promise.all(included.map((v) => fetchAllPages(v, level)));
+        songs.push(...lists.flat());
+      } else {
+        const [all, ...later] = await Promise.all([
+          fetchAllPages(-1, level),
+          ...excluded.map((v) => fetchAllPages(v, level)),
+        ]);
+        const laterNos = new Set(later.flat().map((s) => s.no));
+        songs.push(...all.filter((s) => !laterNos.has(s.no)));
+      }
+      if (songs.length >= 50) {
+        const fiftieth = songs.map((s) => s.point).sort((a, b) => b - a)[49];
+        if (fiftieth >= maxPointAt(level - 1)) break;
+      }
+    }
+    return songs;
+  }
+
+  const versionLimit = await askVersionLimit();
+
+  const levelPages = [
     [0, 50],
     [1, 50],
     [0, 49],
@@ -121,12 +236,15 @@ async function wapper() {
     [7, 48],
     [8, 48],
     [9, 48],
-  ].map(([page, level]) => {
-    const query = GAME_VERSION === "popn29"
-      ? `page=${page}&version=-1&bemani=0&category=0&keyword=&lv=${level}&sort=none&sort_type=none`
-      : `page=${page}&lv=${level}`;
-    return whatever(`${PLAY_DATA_URL}/mu_lv.html?${query}`, level);
-  });
+  ];
+
+  // 버전 제한이 없을 때만 기존 방식(고정 페이지 병렬 요청)으로 가져온다
+  const fetchAllLevels = () =>
+    Promise.all(
+      levelPages.map(([page, level]) =>
+        whatever(`${PLAY_DATA_URL}/mu_lv.html?${buildQuery(page, level)}`, level)
+      )
+    );
 
   const player = await fetch(`${PLAY_DATA_URL}/index.html`)
     .then(resToText)
@@ -140,8 +258,11 @@ async function wapper() {
       return el.textContent;
     });
 
-  const first50Points = (await Promise.all(promises))
-    .flat()
+  const allSongs = versionLimit
+    ? await fetchSongsWithVersionLimit(versionLimit)
+    : (await fetchAllLevels()).flat();
+
+  const first50Points = allSongs
     .sort((a, b) => b.point - a.point)
     .slice(0, 50);
   const classPointRaw = round(
@@ -252,7 +373,11 @@ async function wapper() {
     }
   }
   </style>
-  <table class="pokuraTable profileTable"><tr><td>プレーヤー名</td><td>${player}</td></tr><tr><td>ポックラ</td><td>${floor(
+  <table class="pokuraTable profileTable"><tr><td>プレーヤー名</td><td>${player}</td></tr>${
+    versionLimit
+      ? `<tr><td>対象バージョン</td><td>${versionLimit.label} まで</td></tr>`
+      : ""
+  }<tr><td>ポックラ</td><td>${floor(
     classPointRaw,
     2
   ).toFixed(2)}</td></tr><tr><td>+0.01まであと約</td><td>${Math.ceil(
