@@ -20,7 +20,7 @@
 1. 아래 스크립트를 북마크에 추가
 
 ```
-javascript: void !function(e){var t=e.createElement("script");t.type="text/javascript",t.src="///cdn.jsdelivr.net/gh/5466-OsRR/popn-class/dist/bundle.js",e.head.appendChild(t)}(document);
+javascript: void !function(e){var t=e.createElement("script");t.type="text/javascript",t.src="///cdn.jsdelivr.net/gh/5466-OsRR/popn-class@v1/dist/bundle.js",e.head.appendChild(t)}(document);
 ```
 
 2. e-amusement 팝픈 플레이 데이터 페이지에 로그인해서 북마크 클릭
