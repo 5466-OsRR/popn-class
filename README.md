@@ -7,7 +7,9 @@
 
 
 [ssdh233/popn-class](https://github.com/ssdh233/popn-class)를 포크해서 개인용으로 수정한 버전입니다.
+
 원작자: ssdh233 (MIT License)
+
 과거 버전의 곡들로만 계산하는 기능을 추가했습니다. (~우사네코, ~피스)
 
 ## 추가한 기능
